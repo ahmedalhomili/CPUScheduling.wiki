@@ -25,16 +25,18 @@
 - **شرح عملي** لكيفية عمل خوارزميات جدولة المعالج
 - **بناء هياكل البيانات من الصفر** بدون استخدام مكتبات STL الجاهزة
 - **مقارنة أداء** الخوارزميات المختلفة
-- **واجهة رسومية** باستخدام Python/Flet
+- **واجهة رسومية** باستخدام Python/Flet (واجهة فقط - الخوارزميات تعمل عبر C++)
+- **تكامل C++ ↔ Python** عبر subprocess + JSON API
 
 ### 1.2 المتطلبات التقنية
 
-| المتطلب | الإصدار |
-|---------|---------|
-| C++ Standard | C++17 |
-| CMake | 3.20+ |
-| Python (للواجهة) | 3.8+ |
-| Flet | 0.28+ |
+| المتطلب | الإصدار | ملاحظة |
+|---------|---------|--------|
+| C++ Standard | C++17 | Procedural - بدون OOP |
+| Compiler | GCC 13.1+ (MinGW) | مضمّن مع CLion |
+| Python | 3.8+ | للواجهة الرسومية فقط |
+| Flet | 0.80.5 | GUI Framework |
+| CMake | 3.20+ | اختياري - يمكن البناء بـ g++ مباشرة |
 
 ### 1.3 المفاهيم الأساسية
 
@@ -92,9 +94,11 @@ CPUScheduling/
 │       ├── 📄 priority.cpp        # Priority Scheduling
 │       └── 📄 round_robin.cpp     # Round Robin
 │
+├── � sched2.exe                  # الملف التنفيذي (C++ backend)
+├── 📄 requirements.txt            # flet==0.80.5
+│
 ├── 📁 gui/                        # الواجهة الرسومية
-│   ├── 📄 scheduler_gui.py        # واجهة Flet
-│   └── 📄 scheduler_api.py        # API للتواصل
+│   └── 📄 scheduler_gui.py        # واجهة Flet (تستدعي sched2.exe عبر subprocess)
 │
 ├── 📁 data/                       # ملفات البيانات
 │   ├── 📄 sample_input.txt
@@ -109,15 +113,44 @@ CPUScheduling/
 ### 2.2 سلسلة التضمين (Include Chain)
 
 ```
-main.cpp
-    └── src/api.cpp
-            └── src/io_handler.cpp
+main.cpp                                  (Interactive + CLI + --json API mode)
+    └── src/api.cpp                       (api_get_result_json, api_run_algorithm)
+            └── src/io_handler.cpp         (print_menu, print_gantt, file I/O)
                     └── src/algorithms/algorithms.cpp
                             ├── fcfs.cpp ──────────► queue.cpp ──────────► types.cpp
                             ├── sjf.cpp ───────────► priority_queue.cpp ─► types.cpp
                             ├── priority.cpp ──────► linked_list.cpp ────► types.cpp
                             └── round_robin.cpp ───► stack.cpp ──────────► types.cpp
 ```
+
+### 2.3 التكامل Python ↔ C++ (JSON Bridge)
+
+```
+Python GUI (Flet 0.80.5)                C++ Backend (sched2.exe)
+┌───────────────────┐                  ┌────────────────────────┐
+│ scheduler_gui.py  │  subprocess      │                        │
+│                   │ ──────────────►  │  sched2.exe            │
+│  call_cpp_        │  stdin:          │  --json --algo N       │
+│  scheduler()      │  "3\n0 7 2\n"   │  --json --all          │
+│                   │                  │  --quantum Q           │
+│  call_cpp_all()   │  stdout: JSON    │                        │
+│                   │ ◄──────────────  │  api_get_result_json() │
+└───────────────────┘                  └────────────────────────┘
+
+Stdin Format:                    JSON Output:
+count                            {
+ arrival burst priority             "algorithm": "...",
+ arrival burst priority             "avg_waiting_time": N,
+ ...                                "avg_turnaround_time": N,
+                                    "cpu_utilization": N,
+                                    "processes": [...],
+                                    "timeline": [{"process_id": N,
+                                                   "start": N,
+                                                   "end": N}, ...]
+                                 }
+```
+
+**ملاحظة مهمة**: Python لا تحتوي على أي تنفيذ للخوارزميات - جميع الحسابات تتم في C++.
 
 ---
 
@@ -698,6 +731,7 @@ Gantt Chart:
 
 | الخاصية | FCFS | SJF (NP) | SRTF | Priority (NP) | Priority (P) | Round Robin |
 |---------|------|----------|------|---------------|--------------|-------------|
+| **Data Structure** | Queue | Priority Queue | Priority Queue | Linked List | Linked List | Queue |
 | **التعقيد** | O(n log n) | O(n²) | O(n²) | O(n²) | O(n²) | O(n) |
 | **استباقية** | ❌ | ❌ | ✅ | ❌ | ✅ | ✅ |
 | **Starvation** | ❌ | ✅ | ✅ | ✅ | ✅ | ❌ |
@@ -707,6 +741,33 @@ Gantt Chart:
 | **Response Time** | ضعيف | متوسط | جيد | متوسط | جيد | ممتاز |
 | **التنفيذ** | سهل جداً | سهل | متوسط | سهل | متوسط | سهل |
 | **الاستخدام** | Batch | Batch | Interactive | Real-time | Real-time | Time-sharing |
+
+### 5.2 Data Structures المستخدمة في كل خوارزمية
+
+| الخوارزمية | Data Structure | الملف | سبب الاستخدام |
+|------------|---------------|-------|---------------|
+| **FCFS** | Queue (طابور) | `queue.cpp` | FIFO - أول عملية تصل هي أول عملية تتنفذ. الترتيب بـ Bubble Sort حسب وقت الوصول |
+| **SJF (NP)** | Priority Queue (Min-Heap) | `priority_queue.cpp` | اختيار العملية الأقصر burst من بين العمليات المتاحة |
+| **SRTF** | Priority Queue (Min-Heap) | `priority_queue.cpp` | اختيار العملية الأقصر remaining في كل وحدة زمنية |
+| **Priority (NP)** | Linked List (قائمة مترابطة مزدوجة) | `linked_list.cpp` | البحث والحذف بمرونة من أي مكان للعملية ذات الأولوية الأعلى |
+| **Priority (P)** | Linked List (قائمة مترابطة مزدوجة) | `linked_list.cpp` | نفس السبب مع إعادة تقييم الأولوية كل وحدة زمنية |
+| **Round Robin** | Queue (طابور) | `queue.cpp` | الطابور الدائري - كل عملية تأخذ Time Quantum ثم تعود لآخر الطابور |
+
+```
+ربط الخوارزميات بهياكل البيانات:
+
+FCFS ─────────────► Queue (FIFO)
+                      │
+Round Robin ──────────┘
+
+SJF (NP) ─────────► Priority Queue (Min-Heap)
+                      │
+SRTF ─────────────────┘
+
+Priority (NP) ───► Linked List (Doubly)
+                      │
+Priority (P) ─────────┘
+```
 
 ### 5.2 متى تستخدم كل خوارزمية؟
 
@@ -839,7 +900,7 @@ FCFS      ██████░░░░
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 6.2 Sequence Diagram - تنفيذ خوارزمية
+### 6.2 Sequence Diagram - الوضع التفاعلي (Terminal)
 
 ```
 ┌──────┐    ┌─────────┐    ┌──────────┐    ┌──────────┐
@@ -864,6 +925,41 @@ FCFS      ██████░░░░
    │   عرض النتائج│              │               │
    │<────────────│              │               │
    │             │              │               │
+```
+
+### 6.2.1 Sequence Diagram - وضع JSON (GUI Integration)
+
+```
+┌──────┐    ┌──────────────┐    ┌──────────────┐    ┌──────────┐    ┌──────────┐
+│ User │    │ Python GUI   │    │  sched2.exe  │    │   API    │    │Algorithm │
+└──┬───┘    └──────┬───────┘    └──────┬───────┘    └────┬─────┘    └────┬─────┘
+   │               │                   │                 │               │
+   │ Run Algorithm │                   │                 │               │
+   │──────────────>│                   │                 │               │
+   │               │                   │                 │               │
+   │               │  subprocess.run() │                 │               │
+   │               │  stdin: processes │                 │               │
+   │               │  --json --algo N  │                 │               │
+   │               │──────────────────>│                 │               │
+   │               │                   │                 │               │
+   │               │                   │ api_run_algo()  │               │
+   │               │                   │────────────────>│               │
+   │               │                   │                 │  algorithm()  │
+   │               │                   │                 │──────────────>│
+   │               │                   │                 │    result     │
+   │               │                   │                 │<──────────────│
+   │               │                   │                 │               │
+   │               │                   │ get_result_json()│              │
+   │               │                   │<────────────────│               │
+   │               │                   │                 │               │
+   │               │  stdout: JSON     │                 │               │
+   │               │<──────────────────│                 │               │
+   │               │                   │                 │               │
+   │               │  json.loads()     │                 │               │
+   │               │  Display results  │                 │               │
+   │  Gantt + Table│                   │                 │               │
+   │<──────────────│                   │                 │               │
+   │               │                   │                 │               │
 ```
 
 ### 6.3 State Diagram - حالات العملية
@@ -945,67 +1041,83 @@ FCFS      ██████░░░░
 
 ### 7.1 البناء والتشغيل
 
-#### البناء بـ CMake
+#### البناء بـ g++ (MinGW)
 ```bash
-# إنشاء مجلد البناء
-mkdir build
-cd build
-
-# توليد ملفات البناء
-cmake ..
+# إضافة MinGW إلى PATH (PowerShell)
+$env:Path = "F:\Program Files\JetBrains\CLion 2025.2.4\bin\mingw\bin;$env:Path"
 
 # البناء
-cmake --build .
-
-# التشغيل
-./CPUScheduling
+g++ -std=c++17 -o sched2.exe main.cpp
 ```
 
-#### البناء المباشر بـ g++
+#### البناء بـ CMake
 ```bash
-g++ -std=c++17 -o CPUScheduling main.cpp
-./CPUScheduling
+mkdir build && cd build
+cmake ..
+cmake --build .
 ```
 
-### 7.2 القائمة الرئيسية
+### 7.2 أوضاع التشغيل
 
-```
-=== CPU Scheduling Simulator ===
-1. FCFS (First Come First Serve)
-2. SJF Non-Preemptive
-3. SJF Preemptive (SRTF)
-4. Priority Non-Preemptive
-5. Priority Preemptive
-6. Round Robin
-7. تشغيل جميع الخوارزميات
-8. تحميل من ملف
-9. إدخال يدوي
-0. خروج
+#### الوضع التفاعلي (Interactive)
+```bash
+./sched2.exe
 ```
 
-### 7.3 صيغة ملف الإدخال
-
-```csv
-# ملف بيانات العمليات
-# PID, Arrival Time, Burst Time, Priority
-1, 0, 5, 2
-2, 1, 3, 1
-3, 2, 8, 3
-4, 3, 6, 4
+#### وضع سطر الأوامر (CLI)
+```bash
+./sched2.exe --file data/sample_input.txt --algo 1
+./sched2.exe --file data/sample_input.txt --all --quantum 2
+./sched2.exe --help
 ```
 
-### 7.4 تشغيل الواجهة الرسومية
+#### وضع JSON API (للواجهة الرسومية)
+```bash
+# خوارزمية واحدة
+echo "3\n0 7 2\n1 4 1\n2 9 3" | ./sched2.exe --json --algo 1
+
+# جميع الخوارزميات
+echo "3\n0 7 2\n1 4 1\n2 9 3" | ./sched2.exe --json --all --quantum 2
+```
+
+### 7.3 القائمة التفاعلية
+
+```
+========== CPU Scheduling Simulator ==========
+[1] Load from File
+[2] Manual Input
+[3] FCFS
+[4] SJF Non-Preemptive
+[5] SJF Preemptive (SRTF)
+[6] Priority Non-Preemptive
+[7] Priority Preemptive
+[8] Round Robin
+[9] Run All Algorithms
+[0] Exit
+===============================================
+```
+
+### 7.4 صيغة ملف الإدخال
+
+```
+3
+0 7 2
+1 4 1
+2 9 3
+```
+> السطر الأول: عدد العمليات. كل سطر بعده: `arrival_time burst_time priority`
+
+### 7.5 تشغيل الواجهة الرسومية
 
 ```bash
 # تثبيت المتطلبات
-pip install flet
+pip install flet==0.80.5
 
 # تشغيل الواجهة
 python gui/scheduler_gui.py
-
-# فتح في المتصفح
-http://localhost:8551
 ```
+
+**ملاحظة**: الواجهة تحتاج `sched2.exe` في مجلد المشروع الرئيسي. تظهر حالة الاتصال "C++ Backend Connected" في أعلى يمين الشاشة.
 
 ---
 
@@ -1029,11 +1141,13 @@ http://localhost:8551
 
 ### 8.3 أدوات التطوير
 
-- **IDE**: CLion / VS Code
-- **Compiler**: GCC / MinGW
-- **Build System**: CMake
-- **GUI Framework**: Flet (Python)
+- **IDE**: CLion 2025.2.4 / VS Code
+- **Compiler**: GCC 13.1.0 (MinGW - مضمّن مع CLion)
+- **Build System**: CMake 3.20+ / g++ مباشر
+- **GUI Framework**: Flet 0.80.5 (Python)
+- **Integration**: subprocess + JSON API
 - **Version Control**: Git
+- **Standard**: C++17 (Procedural - بدون OOP أو STL لبنى البيانات)
 
 ---
 
